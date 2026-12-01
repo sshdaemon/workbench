@@ -1,7 +1,7 @@
 ---
 name: review-loop
-description: Run review-fix rounds on the current feature branch, across every repo involved, until it's clean. Each round, a fresh-context code-reviewer subagent reviews the changes; clear findings get fixed automatically; judgement calls are batched into questions for the user, and the answers go into the feature's review-decisions ledger so no later review raises them again. A commit gate hook blocks commits whose staged diff this skill has not approved. Use before committing, and when the user says "review loop", "review and fix", "/review-loop", or asks to clean up a branch before a pull request.
-argument-hint: "[FEATURE] [--rounds N] [--min-severity medium] [--no-commit] [--model-mutants]"
+description: Run review-fix rounds on the current feature branch, across every repo involved, until it's clean. Each round, a fresh-context code-reviewer subagent reviews the changes and says who can trigger each finding; clear findings get fixed automatically; judgement calls are batched into questions for the user, questions only real data can answer come with a query for the user to run, and the answers go into the feature's review-decisions ledger so no later review raises them again. Once the rounds are clean, a simplify pass removes what the change doesn't need. A commit gate hook blocks commits whose staged diff this skill has not approved. Use before committing, and when the user says "review loop", "review and fix", "/review-loop", or asks to clean up a branch before a pull request.
+argument-hint: "[FEATURE] [--rounds N] [--min-severity medium] [--no-commit] [--no-simplify] [--model-mutants]"
 ---
 
 # Review loop
@@ -19,10 +19,15 @@ Run this in the session that wrote the code. The independence comes from the rev
    - Review scope is the merge or squash commit's files as they are now on the base branch: `git diff <commit>^ <commit> --name-only`, then read those files at the fetched base.
    - Fixes go on a new branch cut from the up-to-date base, never on the merged branch. The working tree has to be clean first; if it isn't, ask the user (stash, or make a worktree).
    - Tell the reviewer the feature is already merged, give it the commit, and ask it to review the current code of those files, not a diff.
-7. **Defaults:** `--rounds 4`. The minimum severity is `low` in round 1 and `medium` from round 2 on. Fixes stay uncommitted across rounds; one commit per repo happens at the end (step 3) unless `--no-commit` is passed. Never push, open pull requests or merge unless the profile says the loop may.
+7. **Defaults:** `--rounds 4`. The minimum severity is `low` in round 1 and `medium` from round 2 on. Fixes stay uncommitted across rounds; one commit per repo happens at the end (step 4) unless `--no-commit` is passed. Never push, open pull requests or merge unless the profile says the loop may.
 8. **Pre-commit run:** when invoked because you're about to commit (or a commit was blocked), tell the reviewer to focus on the uncommitted changes and use the rest of the branch diff only as context. Earlier commits already passed a loop.
 9. **Machine checks:** read the profile's "Machine checks" section, if it has one. Each check has a kind (`static`, `mutation` or `shared-code`), the repos it applies to, the command to run and where its report lands. Before round 1, confirm each tool is installed the way the profile says; if one isn't, tell the user and go on without it.
 10. **Model mutants:** off unless `--model-mutants` was passed or the user asked for them. They need a mutation check whose tool takes authored mutants, and the profile's commands for it (propose, check, run, the budget, which lanes may run). With them on, step 1a runs them from round 2 on, for each repo that has that check, and the loop runs at least two rounds (step 2). Without the profile's commands, tell the user and go on without them.
+
+11. **Clients:** read the profile's "Clients" section, if it has one. It says which client calls which part of each server repo, and which checkout of a client to read when the feature has no branch there. For each client, pick the checkout: the feature's own branch or worktree when the client is in scope, otherwise the one the profile names. A checkout is a folder, plus a ref when the folder's working tree is not what should be read (the profile names a remote branch: fetch it, and pass the folder with that ref). The reviewer and the simplifier get these as read-only references and read at the ref with `git show` and `git grep`. With no such section, findings can't be checked against a client; go on without.
+12. **Production data:** read the profile's "Production data" section, if it has one: who runs a query against real data and how, the rules a query follows, and the data facts file where answers are kept. With no such section, data questions still go to the user, and the answers live only in the ledger.
+
+13. **Waiting data questions:** list the ledger's `pending-data` entries and repeat their questions to the user at the start, since an answer often comes in a later run than the one that asked. They are settled as step 1f says.
 
 ## 1. Each round
 
@@ -43,7 +48,7 @@ Print the run's one-line summary next to the other checks'. A failed propose or 
 
 ### b. Review
 
-Start this plugin's `code-reviewer` subagent (`fresh-eyes:code-reviewer`) in the foreground. Give it the profile path, the feature name, the repo, base and branch list, the doc paths, the ledger path, the round number and the minimum severity. Also give it each report from step a, labelled with its kind and "machine-found". From round 2 on, also list the finding ids fixed in the previous round and ask it to confirm those fixes hold. Don't pass your own opinion of the code, and don't filter or summarise the reports yourself.
+Start this plugin's `code-reviewer` subagent (`fresh-eyes:code-reviewer`) in the foreground. Give it the profile path, the feature name, the repo, base and branch list, the doc paths, the ledger path, the round number and the minimum severity. Also give it each report from step a, labelled with its kind and "machine-found", the client checkouts from step 0.11 and the data facts file from step 0.12. From round 2 on, also list the finding ids fixed in the previous round and ask it to confirm those fixes hold, and name the ledger entries that are `pending-data`, so it doesn't report those again. Don't pass your own opinion of the code, and don't filter or summarise the reports yourself.
 
 ### c. Filter
 
@@ -54,7 +59,9 @@ Drop every finding that matches a ledger entry (same symbol or location and conc
 For each remaining finding, re-read the code yourself.
 
 - **False positive** (the claim is wrong): don't fix it. Record it in the ledger as `rejected` with the reason. You're the author and biased, so if you're not certain, send it to the user instead.
-- **Auto-fix:** `needs_decision: false`, confidence high or medium, a clear fix that stays within the spec. Fix it.
+- **Auto-fix:** `needs_decision: false`, confidence high or medium, a clear fix that stays within the spec. Fix it. When two fixes do the job, take the one that leaves less code.
+- **`trigger: api-only`** (the server accepts it, no client sends it): check the reviewer's `trigger_evidence` yourself. If a client does send it, treat the finding as `client` at the severity it would then have. Otherwise never auto-fix it with handling inside the code: ask, with "Leave as is" first and one validation at the boundary as the other option. A security or data-corruption finding is not softened this way.
+- **`data_question`** (the finding depends on rows nobody has proved exist): look in the data facts file for an answer first. With one, settle the finding by its `means` and record the fact's date in the entry's `data`. Without one, it goes to the user as a data question (step f), not as a fix. Don't write the fix before the answer.
 - **Ask the user:** everything else, including anything that changes user-visible behaviour, contradicts or extends the spec, involves a real trade-off, or reopens a ledger entry.
 - **From a mutation check** (the finding cites a survivor id or an untested file): a weak assertion or uncovered line in changed code is auto-fixed by adding or tightening a test, never by changing the code under test; then confirm the kill the way the profile says. A model survivor is triaged the same way, but its kill is confirmed by the next round's cached run; only when no further round will run, confirm it with the profile's command for that. An equivalent mutant, or code the reviewer judged not worth a unit test, is asked, with "Leave as is" first. An untested file is asked: add a unit test, or accept the coverage another test lane gives. Put the survivor id or `<file>#untested` in the ledger entry's `where`.
 - **From a static check** (the finding cites a rule finding id): a complexity finding is never auto-fixed, since splitting a function is a judgement call; ask the user, with "Leave as is" first when the reviewer judged it acceptable. A bug finding is auto-fixed when the fix is obvious, otherwise asked. Put the finding id in the ledger entry's `where`, so the next round's reviewer can match it. When a finding is left as is or rejected, also mark it accepted in the tool, if the profile says how, so later runs stop reporting it until its code changes.
@@ -70,25 +77,41 @@ Batch every "ask the user" item for the round into one `AskUserQuestion` call, w
 
 Then apply the fixes they chose.
 
+**Data questions** go last, after everything else in the round is fixed and asked, in one message rather than a question dialog, since the answer is a query result. For each: the finding id and claim, the `ask`, the query in its own code block, and what each outcome means. Check the query first: it only reads, returns counts and no personal data, and follows the profile's "Production data" rules; rewrite it if not. A measurement question is the exception: its query is the changed statement itself, to run under `EXPLAIN` or to time, and what comes back is the plan or the duration, never its rows. Never run it yourself against real data unless the profile says the loop may. Don't stop for them: the user may need a while to run a query, and later rounds and the simplify pass don't depend on the answers. Record each one in the ledger as `pending-data` as soon as it is asked, with its whole `data_question` (the `ask`, the query, its `source` and the `means`), the severity it was reported at and its fix options, so a later run can settle it without the finding in front of it; a finding in that state doesn't count as open for the stop rule (step 2) or for the simplify pass (step 3). Carry on, repeat the open questions with the final report, and approve (step 4) only once each has an answer. For a measurement question, look at the question's `source`: when the statement was written by hand, capture the one the code generates yourself where the profile's checks allow it (a query log, the builder's own output in a test); otherwise hand it over labelled as a draft, with the capture steps and any placeholder the user has to fill in. The user answers each one with the result (counts, the plan or the duration, not rows), or with "assume it's real", "assume it isn't" or "later". A result or an assumption settles the finding by its `means`: record it as `rejected`, or send it back through triage (step d) at the severity `means` gives, where it is auto-fixed or asked like any other finding. A fix made from an answer that came after the rounds stopped gets one review before approval, the way step 3.6 does it: the reviewer with the focus "only verify these fixes", at minimum severity `medium`, not counted towards the limit. Step 3.6's revert rule does not apply: if that review finds a problem, fix it and verify once more, and if the second review still finds something, ask the user instead of approving. "Later" records it as `deferred`, with the `ask` and the query in the entry's `data_question`, so the commit doesn't wait for it and the question can be found again.
+
 ### g. Record
 
 Update the ledger:
 
 - Add an entry for each decision (`accepted-as-is`, `fixed:<option>`, `deferred`, `out-of-scope`, `rejected`) with the location, the concern and the reason given. Auto-fixes go in as `fixed` too, so a later reviewer doesn't push back towards the original code.
 - Add a one-line `// intentional: …` comment only when the code itself looks wrong without it, such as a deliberate workaround or a gotcha. Don't add one to explain why something from the spec is missing or different; the ledger covers that.
-- Append the round summary (see step 4) to the ledger's Rounds section.
+- A finding left alone because no client can trigger it is `accepted-as-is`, with the client `file:line` that rules it out in `why`. If that client code later changes, the reason no longer holds and the finding reopens.
+- A data answer goes in the entry's `data` field: the date, the result, and whether it was measured or assumed. When the profile names a data facts file and the answer was measured, add a line there too (date, question, result, where the query is), so the next feature doesn't ask again. An assumption stays in the ledger alone: the facts file is read as proof. Counts only; nothing personal goes in either file.
+- Append the round summary (see step 5) to the ledger's Rounds section.
 
 ## 2. When to stop
 
 Stop when any of these is true:
 
-- A round returns no findings at or above the minimum severity after filtering. With model mutants on, round 1 never stops the loop: round 2 runs them, then the usual rule applies.
+- A round returns no findings at or above the minimum severity after filtering, other than ones that are `pending-data`. With model mutants on, round 1 never stops the loop: round 2 runs them, then the usual rule applies.
 - The round limit is reached.
 - The same finding comes back after being fixed twice. That's a design question, so ask the user.
 
-## 3. Approve and commit
+## 3. Simplify
 
-The commit gate hook of this plugin denies `git commit` in any repo covered by a profile unless `<git-dir>/review-loop-approved` holds the SHA-256 of the exact staged diff. Only write it when the loop stopped cleanly: the last round found nothing at or above the minimum severity, or every remaining finding has a ledger decision from the user. If the round limit hit with findings still open, don't approve; ask the user.
+Every fix adds a little, and each round's reviewer sees the code fresh, so nobody in the rounds looks at what the change has grown into. This pass does, once, after the rounds stopped cleanly. Skip it with `--no-simplify`, and when the rounds ended with findings still open (a `pending-data` one doesn't count).
+
+1. **Scope:** the whole branch, or only the uncommitted changes in a pre-commit run (step 0.8). For an already merged feature, only the fixes this loop made.
+2. **Propose:** start this plugin's `simplifier` subagent (`fresh-eyes:simplifier`) in the foreground with the profile path, the feature, the repo, base and branch list, the scope, the doc paths, the ledger path, the client checkouts, the first and the last round's static reports and the last round's mutation report. Don't tell it what you think is bloated.
+3. **Filter:** drop a proposal that matches a ledger entry (a simplification already declined). One with `touches` is always asked, and so is one that removes something an entry's `why` relies on, whether or not the simplifier named the entry.
+4. **Apply** without asking when all of these hold: `behaviour: same`, `covered: yes`, you re-read the code and its callers and agree nothing needs what goes, it doesn't change how a database statement is built (same rows can still mean a different plan), and it isn't shared code a machine check guards. Apply one proposal at a time and run the checks the profile allows after each; if one breaks, revert that proposal and ask instead.
+5. **Ask** the rest the way step 1f does, with **Leave as is** first: anything with `behaviour: changes`, uncovered lines (offer "add a test, then simplify" where a test is cheap), a `simpler-design` proposal, or one you doubt.
+6. **Verify:** if anything was applied, run the static check again and start the reviewer once more with the focus "only verify that these simplifications kept behaviour", listing them, at minimum severity `medium`. This round doesn't count towards the limit. If it finds a problem with a simplification, revert that simplification rather than patching it: a patched simplification is the growth this pass exists to remove.
+7. **Record:** each applied proposal as `fixed:simplified`, each declined one as `accepted-as-is` with the reason, and each one reverted in step 6 as `rejected` with the verify finding as the reason, so no later review pushes the code back either way or tries the same removal again. Where an applied proposal renamed or moved something an older entry names, update the name or path in that entry's `where` (and in its `why` only for a pure rename), keeping its id and adding the date. Never reword an entry whose `why` relied on something that is now gone: that reason no longer holds, so the entry is re-decided with the user. Append `Simplify: X proposed, Y applied, Z asked, R reverted, net −N lines` to the ledger's Rounds section.
+
+## 4. Approve and commit
+
+The commit gate hook of this plugin denies `git commit` in any repo covered by a profile unless `<git-dir>/review-loop-approved` holds the SHA-256 of the exact staged diff. Only write it when the loop stopped cleanly, the simplify pass, unless skipped, is done, and no ledger entry is still `pending-data`: the last round found nothing at or above the minimum severity, or every remaining finding has a ledger decision from the user. If the round limit hit with findings still open, don't approve; ask the user.
 
 For each touched repo, as separate commands (the hook checks the index before the command runs, so it denies a commit that has any other command in front of it, apart from one `cd <repo> &&`):
 
@@ -98,14 +121,15 @@ For each touched repo, as separate commands (the hook checks the index before th
 
 Any change to the staged diff after approval (a new fix, a re-stage) invalidates it, so approve last. Only prefix a commit with `SKIP_REVIEW_LOOP=1` when the user explicitly says to skip the review for that commit.
 
-## 4. Report
+## 5. Report
 
-After each round, print one short line: `Round N: X found, Y dropped by ledger, Z auto-fixed, W asked`. At the end, give:
+After each round, print one short line: `Round N: X found, Y dropped by ledger, Z auto-fixed, W asked, fixes +A −B lines`. The line counts are that round's fixes alone (`git diff --shortstat` before and after, plus the lines of new untracked files, which it doesn't count), so a review that keeps adding code is visible. After the simplify pass, print its line too. At the end, give:
 
 - the commits made (hash and repo), or why nothing was approved
 - the rounds run and why the loop stopped
 - what was fixed, grouped by repo
-- anything left open or deferred
+- what the simplify pass removed
+- anything left open or deferred, with each data question still waiting for an answer. While any is waiting, the report says "not approved, waiting for these data answers" in place of the commits, and a short closing line with the commits follows once they are settled
 - the test and typecheck status, with any failures quoted
 
 Link to the ledger. Keep it brief; the detail lives in the ledger.
