@@ -52,6 +52,22 @@ For model mutants (off unless the review loop gets `--model-mutants`), a mutatio
 - Tenancy: every query on customer data is scoped to the caller's organisation.
 - Money is stored in minor units; flag any float arithmetic on amounts.
 
+## Clients
+
+| Server | Called by | Read the client in |
+|---|---|---|
+| api, `apps/api` | web | the feature's web branch, else the `web` folder at ref `origin/develop` |
+| api, `apps/admin` | admin | the feature's admin branch, else the `admin` folder at ref `origin/develop` |
+
+- Where each client builds its calls (for example `src/api`), and how to match one to a route (path, operation name, generated client).
+- Other callers nobody can read here (a mobile app, partners with an API key), so "no client sends it" is never claimed for their routes.
+
+## Production data
+
+- Who runs a query against real data, and where (for example "the user, on the read replica; the loop never connects").
+- Query rules: read-only, counts only, no personal data, literal values, a date range on large tables.
+- Data facts: `docs/data-facts.md`, one line per measured answer (date, question, result, where the query is). Assumptions never go in it.
+
 ## Code search
 
 - Source folders: `apps`, `packages`
@@ -146,12 +162,14 @@ The rest of the QA section (tracker, environments, actors, results comment) is t
 | Section | Read by |
 |---|---|
 | `commit-gate` | the commit gate hook; `off` disables it for every repo the profile covers |
-| Repos | review-loop, code-reviewer, code-search, `where-symbol` (for the root folder) |
+| Repos | review-loop, code-reviewer, simplifier, code-search, `where-symbol` (for the root folder) |
 | Docs | review-loop |
-| Checks | review-loop, code-reviewer |
+| Checks | review-loop, code-reviewer, simplifier |
 | Machine checks | review-loop (incl. model mutants), code-reviewer (report field meanings) |
 | Review focus | code-reviewer |
+| Clients | review-loop, code-reviewer, simplifier |
+| Production data | review-loop, code-reviewer |
 | Code search | code-search |
 | Commits | review-loop |
-| Conventions | review-loop, code-reviewer |
+| Conventions | review-loop, code-reviewer, simplifier |
 | QA | qa-loop, qa-validator |
