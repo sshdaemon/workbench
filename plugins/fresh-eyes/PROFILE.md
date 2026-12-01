@@ -66,6 +66,7 @@ For model mutants (off unless the review loop gets `--model-mutants`), a mutatio
 
 - Who runs a query against real data, and where (for example "the user, on the read replica; the loop never connects").
 - Query rules: read-only, counts only, no personal data, literal values, a date range on large tables.
+- For a plan or timing question, how to capture the SQL the code generates (a query log, the builder's own output in a test), since a hand-written statement can plan differently.
 - Data facts: `docs/data-facts.md`, one line per measured answer (date, question, result, where the query is). Assumptions never go in it.
 
 ## Code search

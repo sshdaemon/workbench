@@ -52,7 +52,7 @@ Rules that follow from the trigger:
   - `ask`: what needs to be known, in plain words, for example "Are there orders whose customer was later soft-deleted?"
   - `query`: one read-only `SELECT` that answers it with counts or other aggregates, written against the tables and columns the repo's entities or migrations define. It returns no names, emails or other personal data, and it is bounded: filter on an indexed column or a date range rather than scanning a large table. Follow the profile's "Production data" rules when it has them.
   - `means`: what each outcome means, for example "0: drop. Any: high, exports miss those rows."
-- A performance finding whose cost depends on real data sizes or on the plan the database picks is a `data` finding too, whoever sends the request: don't guess the plan. Its `data_question` asks for the measurement: `query` is the changed statement as the code builds it, with literal values, under `EXPLAIN` or to be timed, and `ask` names the scope to run it for (the largest tenant, the widest date range) and what to compare it with. `means` gives the threshold, for example "drives from the derived table and under 1s: drop. Scans the whole table: high."
+- A performance finding whose cost depends on real data sizes or on the plan the database picks is a `data` finding too, whoever sends the request: don't guess the plan. Its `data_question` asks for the measurement: `query` is the changed statement as the code builds it, with literal values, under `EXPLAIN` or to be timed, and `ask` names the scope to run it for (the largest tenant, the widest date range) and what to compare it with. `means` gives the threshold, for example "drives from the derived table and under 1s: drop. Scans the whole table: high." Say in `source` whether the statement was captured from the code (a test log, the builder's own SQL output) or written by hand from reading the builders. A hand-written one is a draft: a small difference from the generated SQL can change the plan, so name the method that builds it and how to capture the real statement, following the profile's "Production data" section when it says how. `query` holds only the statement. `EXPLAIN` only plans; a form that also runs the statement (such as `EXPLAIN ANALYZE`) is fine for a read, but say that it runs. For a value only the user knows (the largest tenant's id), leave a clearly named placeholder and say so in `ask`.
 
 ## Static findings
 
@@ -119,6 +119,7 @@ Return only this YAML list, with no prose before or after it (`[]` if nothing su
   data_question:               # only for a data finding with no proof either way
     ask: what needs to be known, in plain words
     query: one read-only SELECT returning counts, or the statement to EXPLAIN or time
+    source: captured|hand-written   # measurement questions only; for hand-written, the builder method and how to capture the real statement
     means: what each outcome means for this finding
   fix_options:
     - the fix you'd recommend
