@@ -25,7 +25,7 @@ Findings that have been ruled on. Reviewers read this first and don't raise thes
   verdict: rejected
   why: no such rows exist
   data: 2026-01-16, measured, 0 parents soft-deleted with live rows   # only when real data decided it; counts only
-  # data_question: the ask, the query, its source and what each outcome means, with the severity and fix options, kept on a `pending-data` or `deferred` entry until it is answered
+  # data_question: the ask, the query, its source and what each outcome means, with the severity and fix options, kept on a `pending-data` or `deferred` entry until it is answered; `request` is the query runner's id when it went through one
   decided: 2026-01-16 (round 2)
 ```
 
