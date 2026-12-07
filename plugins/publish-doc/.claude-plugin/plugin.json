@@ -1,0 +1,8 @@
+{
+  "name": "publish-doc",
+  "version": "0.1.0",
+  "description": "Publishes a markdown doc, or some of its sections, as a Claude artifact page, and updates the same artifact on later publishes.",
+  "author": {
+    "name": "sshdaemon"
+  }
+}

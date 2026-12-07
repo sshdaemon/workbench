@@ -13,6 +13,11 @@
       "name": "no-sleep",
       "source": "./plugins/no-sleep",
       "description": "Stops Claude from waiting by sleeping or polling in the foreground, and points it at background commands and Monitor instead."
+    },
+    {
+      "name": "publish-doc",
+      "source": "./plugins/publish-doc",
+      "description": "Publishes a markdown doc, or some of its sections, as a Claude artifact page, and updates the same artifact on later publishes."
     }
   ],
   "metadata": {
